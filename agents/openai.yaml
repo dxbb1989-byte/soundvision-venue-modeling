@@ -1,0 +1,4 @@
+interface:
+  display_name: "Soundvision 声场建模"
+  short_description: "从场馆图纸或模型提取观众面和建筑结构，生成并验证声场模型"
+  default_prompt: "请用 $soundvision-venue-modeling 根据我的图纸创建标准版场馆，导出 SKP 和 Soundvision TXT，并核验坐标、听音区和面方向。"
