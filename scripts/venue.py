@@ -153,15 +153,69 @@ def txtread(path,winding='su4sv'):
                 v.append(list(map(float,row)))
     require(key is None and groups,'TXT 为空或截断')
     return dict(groups)
+# Match the ten-line preamble of the Windows SU4SV 7.0 by-layer export.
+# The first line identifies the file dialect. Record the actual writer in audit.json.
+SU4SV_HEADER = (
+    '"; Exported by SU4SV v7.0"', '"; Venue"',
+    '";   using Outside is front (white)"', '";   using Name By Layer"',
+    '";   using Visible Entities"', '";"', '";"', '";"', '"; LengthUnit","m"', '";"'
+)
+
+def label_width(count):
+    # In the reference export 8 faces use 1..8, but 9 use 01..09.
+    return len(str(count + 1))
+
+def check_txt_format(path):
+    """Validate the export profile independently of the loose geometry reader."""
+    counts=Counter()
+    widths={}
+    points=None
+    numeric=re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?')
+    with path.open(encoding='utf-8',newline='') as fp:
+        for line_no,expected in enumerate(SU4SV_HEADER,1):
+            line=fp.readline()
+            require(line.endswith('\r\n'),f'TXT 第 {line_no} 行缺失或不是 CRLF 换行')
+            value=line[:-2]
+            valid=(re.fullmatch(r'"; [^"\r\n]+"',value) if line_no==2 else value==expected)
+            require(valid,f'TXT 第 {line_no} 行不符合 SU4SV 7.0 按图层导出的文件头。旧文件可用 extract 提取几何后重新生成。')
+        for line_no,line in enumerate(fp,11):
+            require(line.endswith('\r\n'),f'TXT 第 {line_no} 行缺少 CRLF 换行')
+            value=line[:-2]
+            if points is None:
+                match=re.fullmatch(r'"Label","([^"\r\n]+) ([0-9]+)"',value)
+                require(match,f'TXT 第 {line_no} 行应为面标签')
+                key,number=match.groups()
+                counts[key]+=1
+                width=widths.setdefault(key,len(number))
+                require(number==str(counts[key]).zfill(width),f'TXT 第 {line_no} 行 {key} 面编号不连续或位数不一致')
+                points=0
+            elif value=='";"':
+                require(points>=3,f'TXT 第 {line_no} 行之前的面不足三个顶点')
+                points=None
+            else:
+                coords=value.split(',')
+                require(len(coords)==3 and all(numeric.fullmatch(x) and math.isfinite(float(x)) for x in coords),
+                        f'TXT 第 {line_no} 行坐标或面分隔符异常')
+                points+=1
+    require(counts and points is None,'TXT 无面或末尾缺少面分隔符')
+    for key,count in counts.items():
+        require(widths[key]==label_width(count),f'TXT 分组 {key} 编号宽度与 SU4SV 7.0 样本规则不符')
+    return dict(profile='SU4SV 7.0 / Name By Layer',unit='m',newline='CRLF',
+                group_count=len(counts),face_count=sum(counts.values()))
+
 def txtwrite(path,faces,winding):
-    lines=['"; Venue geometry"','"; '+winding+' winding"','";   using Name By Layer"','";"','"; LengthUnit","m"','";"']
-    for k,g in faces.items():
+    require(winding in ('su4sv','ccw'),'未知 TXT 点序')
+    lines=list(SU4SV_HEADER)
+    for k in sorted(faces):
+        g=faces[k]
+        width=label_width(len(g))
         for i,v in enumerate(g,1):
-            lines.append(f'"Label","{k} {i:04d}"')
+            lines.append(f'"Label","{k} {i:0{width}d}"')
             for p in (v[::-1] if winding=='su4sv' else v):
-                lines.append(','.join(f'{x:.9f}' for x in p))
+                lines.append(','.join(str(float(x)) if x else '0.0' for x in p))
             lines.append('";"')
     with path.open('xb') as f:f.write(('\r\n'.join(lines)+'\r\n').encode('ascii'))
+    return check_txt_format(path)
 def equal(a,b):
     require(set(a)==set(b),'分组不匹配')
     for k in a:
@@ -279,8 +333,10 @@ def markdown(rep):
     return '\n'.join(out)+'\n'
 def run(a):
     if a.command=='check':
+        profile=None if a.geometry_only else check_txt_format(a.source)
         f=txtread(a.source,a.winding)
         info=audit(f)
+        info['txt_format']=profile if profile else '已跳过格式检查，仅核验几何'
         # The SU4SV reader reverses vertices. Report file order separately.
         info['sha256']=hashlib.sha256(a.source.read_bytes()).hexdigest()
         info['winding']=a.winding
@@ -312,8 +368,10 @@ def run(a):
     a.out.mkdir(parents=True)
     rep['winding']=a.winding
     txt=a.out/'Venue.txt'
-    txtwrite(txt,faces,a.winding);equal(faces,txtread(txt,a.winding))
-    rep['txt']='已回读比对顶点和法线，文件点序为 '+a.winding
+    rep['txt_format']=txtwrite(txt,faces,a.winding)
+    rep['txt_writer']='venue.py'
+    equal(faces,txtread(txt,a.winding))
+    rep['txt']='由 venue.py 按 SU4SV 7.0 图层格式生成，已检查文件结构并回读比对顶点和法线，文件点序为 '+a.winding
     rep['sha256']=hashlib.sha256(txt.read_bytes()).hexdigest()
     write(a.out/'geometry.json',{'faces':faces})
     failures=[]
@@ -350,7 +408,10 @@ if __name__=='__main__':
         else:
             task.add_argument('source',type=Path)
             if cmd=='extract':task.add_argument('out',type=Path)
-            else:task.add_argument('--skp',type=Path)
+            else:
+                task.add_argument('--skp',type=Path)
+                task.add_argument('--geometry-only',action='store_true',help='只检查旧版或其他格式的几何，不验证导入文件结构')
     try:run(p.parse_args())
+    except ValueError as exc:p.error(str(exc))
     finally:
         if 'skp_io' in sys.modules:sys.modules['skp_io'].su.SUTerminate()

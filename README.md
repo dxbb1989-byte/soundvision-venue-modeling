@@ -19,7 +19,7 @@
 
 ## 安装
 
-1. 从 GitHub **Releases** 下载 `soundvision-venue-modeling-v1.0.0.zip`，解压后将 `soundvision-venue-modeling` 文件夹放到 `~/.codex/skills/`。若设置了 `CODEX_HOME`，放到该目录的 `skills/` 下。已有同名技能时先备份。
+1. 从 [GitHub Releases](https://github.com/dxbb1989-byte/soundvision-venue-modeling/releases/tag/v1.1.0) 下载 `soundvision-venue-modeling-v1.1.0.zip`，解压后将 `soundvision-venue-modeling` 文件夹放到 `~/.codex/skills/`。若设置了 `CODEX_HOME`，放到该目录的 `skills/` 下。已有同名技能时先备份。
 2. 确认目录结构为 `skills/soundvision-venue-modeling/SKILL.md`。在技能目录打开 PowerShell，用实际运行脚本的 Python 环境安装依赖。
 
    ```powershell
@@ -74,12 +74,26 @@ python scripts/venue.py build references/theatre.json demo-skp
 python scripts/venue.py check demo-skp/Venue.txt --skp demo-skp/Venue.skp
 ```
 
+## 从 v1.0.0 升级
+
+从 v1.1.0 开始，`build` 和 `check` 默认对照 Windows SU4SV 7.0 米制按图层样本检查 TXT 结构，包括文件头、CRLF 换行、面编号、坐标和分隔符。生成器为 `venue.py`，详见输出目录的 `audit.json`。
+
+旧文件若在第 1 行报错，可以先单独核对几何。需要重新导出时，用原项目配置在新目录运行 `build`，再用默认 `check` 验收。
+
+```powershell
+python scripts/venue.py check old/Venue.txt --geometry-only
+python scripts/venue.py build project.json output-v11 --no-skp
+python scripts/venue.py check output-v11/Venue.txt
+```
+
+`--geometry-only` 跳过文件结构检查，不能证明软件导入成功。使用 `--winding ccw` 导出的文件，回读时也要带上这个参数。可运行 `python scripts/test_venue_txt.py -v` 执行 5 项回归测试。
+
 ## 导入 Soundvision
 
 1. 在空白项目的 **3D ROOM DATA** 面板选择 **Import 3D room data**，打开生成的 `Venue.txt`。核对文件名、米制单位、分组和标高。
 2. 从预期受声侧检查顶点顺序。默认 `su4sv` 会倒序回读，`check` 里的 `raw_txt_xy_from_above` 另列原始点序。核实方向后，可用 `--winding ccw` 另建并检查一个同约定版本。避免在文件和软件里重复翻面。
 3. 给实际观众区设置 **Audience listening level**。坐席可从 1.20 m、站席从 1.60 m 开始核对。耳高相对地面计算，不要再加到顶点上。墙体和未安排观众的内场地面保持独立。
 
-**验证范围**　体育场样本已在 Soundvision 2026.4 中检查导入、分组、耳高及单面 Reverse。抬高的听音面在两种点序下都可能显示，不能据此判定有效计算侧。正式使用前请完成[软件内验收](references/acceptance.md)。本技能不执行声压级预测或音箱覆盖计算。
+**验证范围**　此前的体育场样本已在 Soundvision 2026.4 中检查导入、分组、耳高及单面 Reverse。v1.1.0 新导出的 TXT 已通过文件校验，尚未重新在软件内实测。抬高的听音面在两种点序下都可能显示，不能据此判定有效计算侧。正式使用前请完成[软件内验收](references/acceptance.md)。本技能不执行声压级预测或音箱覆盖计算。
 
 本项目为独立工具，未随包分发商业软件、厂商 SDK、第三方项目图纸或真实场馆数据。产品名称及商标归各自权利人所有。
